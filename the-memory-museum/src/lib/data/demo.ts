@@ -67,13 +67,22 @@ const seedMemories: [string, string, string, string, string, boolean][] = [
   ['r-final', 'Our favourite', '2024-02-14', 'If I could keep only one photograph, it would be this one.', 'Thank you for every day so far. Here is to all the rooms we have not built yet.', false],
 ];
 
-const memories: MemoryData[] = seedMemories.map(([roomId, title, date, caption, message, portrait], i) => {
+const photos: MemoryData[] = seedMemories.map(([roomId, title, date, caption, message, portrait], i) => {
   const art = artwork(i + 1, portrait, title);
   return {
     id: `m-${i}`, roomId, title, caption, message, date, position: i, kind: 'photo',
     imageUrl: art.url, videoUrl: null, width: art.w, height: art.h,
   };
 });
+
+// A short sample clip shows how video memories play inside a frame (Premium and above).
+const memories: MemoryData[] = [
+  ...photos,
+  {
+    id: 'm-video', roomId: 'r-journey', title: 'Our journey', caption: 'A few seconds of golden light.', message: 'Video memories play silently on the wall, and with sound when you open them.',
+    date: '2024-06-21', position: 99, kind: 'video', imageUrl: null, videoUrl: '/demo/journey.mp4', width: 640, height: 360,
+  },
+];
 
 export const DEMO_MUSEUM: MuseumData = {
   id: 'demo',
@@ -88,11 +97,12 @@ export const DEMO_MUSEUM: MuseumData = {
   finalMessage: 'You are my favourite memory, and the one I am still making. I love you.',
   musicUrl: null,
   musicVolume: 0.4,
+  theme: 'palace',
   rooms,
   memories,
 };
 
 export const DEMO_AVATARS: [AvatarConfig, AvatarConfig] = [
-  { skin: '#E3B590', hair: '#3A2418', hairStyle: 'long', outfit: 'dress', outfitColor: '#7A2E3A', accentColor: '#C6A36B', height: 0.97 },
-  { skin: '#C99873', hair: '#17130F', hairStyle: 'short', outfit: 'suit', outfitColor: '#1E2430', accentColor: '#C6A36B', height: 1.04 },
+  { skin: '#F8DCC9', hair: '#6B4029', hairStyle: 'long', outfit: 'skirt', outfitColor: '#D98A92', bottomColor: '#EEE5D2', accentColor: '#D9A93F', height: 0.96, pet: 'cat', petColor: '#F0912E' },
+  { skin: '#F7DCC6', hair: '#553420', hairStyle: 'short', outfit: 'sweater', outfitColor: '#5D7BA8', bottomColor: '#5F5E61', accentColor: '#D9A93F', height: 1.03, pet: 'none', petColor: '#C8975A' },
 ];

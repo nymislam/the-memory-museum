@@ -1,12 +1,13 @@
 import { DEFAULT_AVATAR, type AvatarConfig, type MemoryData, type MuseumData, type RoomData, type Visitor } from '../types';
 import { getSupabase, isSupabaseConfigured } from '../supabase/client';
 import { DEMO_MUSEUM } from './demo';
+import { sanitizeAvatar, themeFor } from '../plans';
 
 export const MEMORY_BUCKET = 'memories';
 const SIGNED_URL_TTL = 60 * 60 * 2; // two hours
 
 export type LoadResult =
-  | { ok: true; museum: MuseumData; visitor: Visitor | null; isOwner: boolean; demo: boolean }
+  | { ok: true; museum: MuseumData; visitor: Visitor | null; companion: Visitor | null; isOwner: boolean; demo: boolean }
   | { ok: false; reason: 'not-configured' | 'sign-in' | 'not-found' | 'unpublished' | 'error'; message?: string };
 
 const one = <T,>(v: T | T[] | null | undefined): T | null => (Array.isArray(v) ? v[0] ?? null : v ?? null);
@@ -25,7 +26,7 @@ export function mapRoom(r: any): RoomData {
  * delivered as short-lived signed URLs from a private bucket.
  */
 export async function loadMuseum(slug: string): Promise<LoadResult> {
-  if (slug === 'demo') return { ok: true, museum: DEMO_MUSEUM, visitor: null, isOwner: false, demo: true };
+  if (slug === 'demo') return { ok: true, museum: DEMO_MUSEUM, visitor: null, companion: null, isOwner: false, demo: true };
   if (!isSupabaseConfigured) return { ok: false, reason: 'not-configured' };
 
   const sb = getSupabase();
@@ -81,6 +82,7 @@ export async function loadMuseum(slug: string): Promise<LoadResult> {
     welcomeMessage: settings?.welcome_message ?? '', finalMessage: settings?.final_message ?? '',
     musicUrl: settings?.music_path ? signed.get(settings.music_path) ?? null : null,
     musicVolume: Number(settings?.music_volume ?? 0.4),
+    theme: themeFor(settings?.theme, m.plan),
     rooms: (m.rooms as any[]).map(mapRoom),
     memories,
   };
@@ -89,7 +91,17 @@ export async function loadMuseum(slug: string): Promise<LoadResult> {
   const visitor: Visitor = {
     id: user.id,
     name: mine?.display_name || (isOwner ? museum.partnerOne : museum.partnerTwo) || 'Guest',
-    avatar: { ...DEFAULT_AVATAR, ...((mine?.config as Partial<AvatarConfig>) ?? {}) },
+    avatar: sanitizeAvatar({ ...DEFAULT_AVATAR, ...((mine?.config as Partial<AvatarConfig>) ?? {}) }, museum.plan),
   };
-  return { ok: true, museum, visitor, isOwner, demo: false };
+  // For a solo visit, the other partner's avatar walks alongside.
+  const other = (m.avatars as any[]).find((a) => a.user_id !== user.id);
+  const otherName = other?.display_name || (isOwner ? museum.partnerTwo : museum.partnerOne);
+  const companion: Visitor | null = otherName
+    ? {
+      id: 'companion',
+      name: otherName,
+      avatar: sanitizeAvatar({ ...DEFAULT_AVATAR, ...((other?.config as Partial<AvatarConfig>) ?? {}) }, museum.plan),
+    }
+    : null;
+  return { ok: true, museum, visitor, companion, isOwner, demo: false };
 }

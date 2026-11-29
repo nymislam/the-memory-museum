@@ -17,8 +17,28 @@ walk. Open the same address in a second tab and enter as the other person to see
 (tabs are linked with BroadcastChannel — same browser only).
 
 Controls: **W A S D** walk (Shift strides) · drag to look · click a frame or press **E** beside it ·
-on touch screens a joystick and drag-to-look · "Test partner (arrows)" adds a second local avatar on
-the arrow keys · `?room=2` starts in that room.
+**1** dance · **2** hug · **3** kiss · **4** heart hands · **5** wave · **F** sit / stand at a bench or
+table · on touch screens a joystick, drag-to-look and round activity buttons · "Test partner (arrows)"
+adds a second local avatar on the arrow keys · `?room=2` starts in that room.
+
+Visiting alone, the partner's avatar walks beside you, sits with you and joins dances, hugs and
+kisses (toggle "With …" in the top bar). With two real visitors, a dance, hug or kiss is proposed
+to the other person and only starts when they accept.
+
+## Packages
+
+| | Free | Starter $5 | Premium $9 | Luxury $19 | Custom $39+ |
+|---|---|---|---|---|---|
+| Rooms | 2 | 3 | 5 | 8 | 16 |
+| Photographs | 5 | 20 | 60 | 150 | 500 |
+| Video memories | – | – | ✓ | ✓ | ✓ |
+| Background music | – | – | ✓ | ✓ | ✓ |
+| Pets | – | cat, dog | + rabbit | + parrot | + fox |
+| "Buy us a coffee · $2" when leaving | ✓ (skippable) | – | – | – | – |
+
+Limits live in `src/lib/plans.ts` and are enforced again in the database (`plan_limit`,
+`enforce_plan_limits`). Set `NEXT_PUBLIC_COFFEE_URL` (in Vercel → Settings → Environment Variables)
+to your Buy Me a Coffee / Ko-fi / PayPal.me / Stripe payment link.
 
 ## Connect Supabase (accounts, uploads, real two-device multiplayer)
 
@@ -77,9 +97,23 @@ written against the documented APIs, but expect to fix small things on first con
 
 Not built yet:
 - **Payments.** Packages and limits exist; choosing one is free until Stripe (or similar) is added.
+  The coffee button opens whatever link `NEXT_PUBLIC_COFFEE_URL` points to.
 - **Photo-to-avatar generation.** Avatars are stylised figures customised by hand; a reference photo
   can be stored with consent, but no likeness is generated.
 - **Blender architecture.** The palace is procedural geometry and canvas textures (zero binary assets).
   Modelled GLB rooms with compressed textures can replace `Palace.tsx` room by room.
 - Server-side rendering of signed-in pages (auth is client-side; RLS is the security boundary),
   automated tests, email delivery of invitations, moderation tools.
+
+## Gift reveal, cinema room and Modern White (November 2026)
+
+- **Send as a gift** — Dashboard → Sharing → *Create private link* now shows a gift link (`/gift/<token>`), a QR code,
+  a Share button (WhatsApp / native share) and a downloadable heart card PNG. The recipient taps a sealed heart card,
+  it opens with a burst of hearts, and then they accept and walk in. It uses the same single-use invitation token.
+- **Cinema room** — the final room has a large screen above the dais playing the couple's video (or a slideshow of their
+  photographs) with a loveseat in front where both can sit (F).
+- **Museum styles** — `museum_settings.theme`: `modern` (Modern White, included in every package) or `palace`
+  (Royal Palace, Premium and above; enforced by a database trigger). Run `supabase/migrations/0002_theme.sql`.
+- **Characters** — the signature looks (blue sweater + grey jeans, pink sweater + cream skirt) use rigged, textured models
+  generated with Higgsfield from the reference sheet (`public/models/*_rig.glb`, optimised with meshopt + WebP).
+  Other colours use the recolourable Blender models; anything else uses the simple character.

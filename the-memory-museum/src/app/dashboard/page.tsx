@@ -13,7 +13,7 @@ type Row = Awaited<ReturnType<typeof listMuseums>>[number];
 function Dashboard({ userId, fullName }: { userId: string; fullName: string }) {
   const router = useRouter();
   const [rows, setRows] = useState<Row[] | null>(null);
-  const [form, setForm] = useState({ name: '', one: fullName.split(' ')[0] ?? '', two: '', plan: 'premium' as PlanId });
+  const [form, setForm] = useState({ name: '', one: fullName.split(' ')[0] ?? '', two: '', plan: 'free' as PlanId });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -67,17 +67,18 @@ function Dashboard({ userId, fullName }: { userId: string; fullName: string }) {
             <input className="input" value={form.two} maxLength={40} onChange={(e) => setForm({ ...form, two: e.target.value })} /></label>
           <fieldset className="md:col-span-2">
             <legend className="field-label">Package</legend>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
               {PLANS.map((p) => (
                 <button type="button" key={p.id} aria-pressed={form.plan === p.id} onClick={() => setForm({ ...form, plan: p.id })}
                   className={`border p-4 text-left transition ${form.plan === p.id ? 'border-gold bg-gold/10' : 'border-gold/20 hover:border-gold/60'}`}>
                   <span className="block font-serif text-xl">{p.name}</span>
                   <span className="mt-1 block font-serif text-2xl text-gold">{p.price}</span>
                   <span className="mt-2 block text-xs text-beige">{p.maxRooms} rooms · {p.maxPhotos} photographs</span>
+                  <span className="mt-1 block text-xs text-beige/70">{[p.video && 'Video', p.music && 'Music', p.pets.length ? `${p.pets.length} pet${p.pets.length > 1 ? 's' : ''}` : 'No pets'].filter(Boolean).join(' · ')}</span>
                 </button>
               ))}
             </div>
-            <p className="mt-3 text-xs text-beige/70">Prototype: payment is not connected yet, so choosing a package here is free. Only an administrator can change it afterwards.</p>
+            <p className="mt-3 text-xs text-beige/70">Preview: payment is not connected yet, so every package can be chosen here without paying. Only an administrator can change it afterwards.</p>
           </fieldset>
           {error && <p role="alert" className="text-sm text-red-300 md:col-span-2">{error}</p>}
           <div className="md:col-span-2"><button className="btn-gold" disabled={busy}>{busy ? 'Building your palace…' : 'Create museum'}</button></div>

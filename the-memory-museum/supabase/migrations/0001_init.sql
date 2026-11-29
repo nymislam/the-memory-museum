@@ -9,7 +9,7 @@ create extension if not exists pgcrypto with schema extensions;
 -- ----------------------------------------------------------------- enums
 create type public.user_role     as enum ('customer', 'admin');
 create type public.museum_status as enum ('draft', 'published');
-create type public.plan_id       as enum ('starter', 'premium', 'luxury', 'custom');
+create type public.plan_id       as enum ('free', 'starter', 'premium', 'luxury', 'custom');
 create type public.room_kind     as enum ('entrance', 'first_memories', 'love', 'journey', 'final', 'custom');
 create type public.member_role   as enum ('owner', 'partner');
 
@@ -30,7 +30,7 @@ create table public.museums (
   name       text not null check (char_length(name) between 2 and 80),
   slug       text not null unique check (slug ~ '^[a-z0-9-]{3,80}$'),
   status     public.museum_status not null default 'draft',
-  plan       public.plan_id not null default 'starter',
+  plan       public.plan_id not null default 'free',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -240,8 +240,8 @@ create trigger museums_guard before update on public.museums for each row execut
 create or replace function public.plan_limit(p_plan public.plan_id, p_what text) returns integer
 language sql immutable as $$
   select case p_what
-    when 'photos' then case p_plan when 'starter' then 15 when 'premium' then 50 when 'luxury' then 150 else 500 end
-    when 'rooms'  then case p_plan when 'starter' then 3  when 'premium' then 5  when 'luxury' then 8   else 16  end
+    when 'photos' then case p_plan when 'free' then 5 when 'starter' then 20 when 'premium' then 60 when 'luxury' then 150 else 500 end
+    when 'rooms'  then case p_plan when 'free' then 2 when 'starter' then 3  when 'premium' then 5  when 'luxury' then 8   else 16  end
   end;
 $$;
 
@@ -253,7 +253,7 @@ begin
   if tg_table_name = 'photo_assets' then
     select count(*) into v_count from public.photo_assets where museum_id = new.museum_id;
     if v_count >= public.plan_limit(v_plan, 'photos') then raise exception 'Photograph limit reached for this package'; end if;
-    if new.mime_type like 'video/%' and v_plan in ('starter', 'premium') then raise exception 'Video memories need the Luxury package'; end if;
+    if new.mime_type like 'video/%' and v_plan in ('free', 'starter') then raise exception 'Video memories need the Premium package or above'; end if;
   else
     select count(*) into v_count from public.rooms where museum_id = new.museum_id;
     if v_count >= public.plan_limit(v_plan, 'rooms') then raise exception 'Room limit reached for this package'; end if;
@@ -266,7 +266,7 @@ create trigger rooms_limit        before insert on public.rooms        for each 
 -- ------------------------------------------------------------------- RPCs
 
 -- Creates a museum with its couple, settings, default rooms, membership and avatar in one transaction.
-create or replace function public.create_museum(p_name text, p_partner_one text, p_partner_two text default '', p_plan public.plan_id default 'starter')
+create or replace function public.create_museum(p_name text, p_partner_one text, p_partner_two text default '', p_plan public.plan_id default 'free')
 returns public.museums
 language plpgsql security definer set search_path = public, extensions as $$
 declare
@@ -287,10 +287,14 @@ begin
   insert into public.museum_settings (museum_id, welcome_message) values (v_museum.id, 'Welcome to our museum.');
   insert into public.avatars (museum_id, user_id, display_name) values (v_museum.id, v_uid, trim(p_partner_one));
 
+  -- Free: entrance + final room. Starter: + first memories. Premium and above: all five.
   insert into public.rooms (museum_id, kind, title, subtitle, position, width, depth, height, wall_color) values
-    (v_museum.id, 'entrance', 'The Grand Entrance', 'Welcome', 0, 16, 14, 8, '#F3EBDD'),
-    (v_museum.id, 'first_memories', 'The First Memories Gallery', 'Where it began', 1, 13, 16, 6.5, '#EFE4D2');
-  if p_plan <> 'starter' then
+    (v_museum.id, 'entrance', 'The Grand Entrance', 'Welcome', 0, 16, 14, 8, '#F3EBDD');
+  if p_plan <> 'free' then
+    insert into public.rooms (museum_id, kind, title, subtitle, position, width, depth, height, wall_color) values
+      (v_museum.id, 'first_memories', 'The First Memories Gallery', 'Where it began', 1, 13, 16, 6.5, '#EFE4D2');
+  end if;
+  if p_plan not in ('free', 'starter') then
     insert into public.rooms (museum_id, kind, title, subtitle, position, width, depth, height, wall_color) values
       (v_museum.id, 'love', 'The Love Gallery', 'The years between', 2, 14, 18, 7, '#EADBCB'),
       (v_museum.id, 'journey', 'The Journey Gallery', 'Everywhere, together', 3, 13, 16, 6.5, '#DDCFBB');

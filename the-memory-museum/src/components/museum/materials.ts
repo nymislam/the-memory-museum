@@ -7,3 +7,4 @@ export const BRONZE = new THREE.MeshStandardMaterial({ color: '#4A3525', metalne
 export const STONE = new THREE.MeshStandardMaterial({ color: '#F1E8D8', metalness: 0.0, roughness: 0.38 });
 export const CRYSTAL = new THREE.MeshStandardMaterial({ color: '#ffffff', metalness: 0.95, roughness: 0.04, envMapIntensity: 2.2 });
 export const FLAME = new THREE.MeshBasicMaterial({ color: '#FFE2A8', toneMapped: false });
+export const VELVET = new THREE.MeshStandardMaterial({ color: '#6B1F2A', roughness: 0.85, metalness: 0 });

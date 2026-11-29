@@ -2,36 +2,53 @@
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { Environment, Lightformer, PerformanceMonitor } from '@react-three/drei';
-import { buildPalaceLayout } from '@/lib/palace/layout';
-import type { MuseumData, Visitor } from '@/lib/types';
+import { buildPalaceLayout, roomSpawn } from '@/lib/palace/layout';
+import { applyTheme } from './theme';
+import type { AvatarConfig, MuseumData, PetKind, Visitor } from '@/lib/types';
 import { DEFAULT_AVATAR } from '@/lib/types';
 import { DEMO_AVATARS } from '@/lib/data/demo';
-import { createLocalTransport, createSupabaseTransport, type Transport, type TransportHandlers } from '@/lib/net/transport';
+import { planById, sanitizeAvatar } from '@/lib/plans';
+import { createLocalTransport, createSupabaseTransport, type ActEvent, type Transport, type TransportHandlers } from '@/lib/net/transport';
 import { getSupabase } from '@/lib/supabase/client';
-import { input, peerTargets, useExperience } from '@/lib/store';
+import { actors, input, net, peerTargets, useExperience, world } from '@/lib/store';
+import { applyCouple, clearLocal, endAction } from '@/lib/actions';
 import { Palace } from './Palace';
-import { LocalPlayer, RemotePlayer } from './Players';
+import { Companion, LocalPlayer, RemotePlayer } from './Players';
+import { Pet } from './Pet';
+import { ActionBar } from './ActionBar';
+import { CoffeePrompt } from './CoffeePrompt';
 import { Joystick, useIsTouch, useKeyboard, useLookDrag } from './Controls';
 import { MemoryViewer } from './MemoryViewer';
 
 interface Props {
   museum: MuseumData;
   visitor: Visitor;
+  /** The partner's avatar, which walks alongside during a solo visit. */
+  companion: Visitor | null;
   demo: boolean;
   onExit: () => void;
 }
 
 const PEER_TIMEOUT_MS = 4000;
+const INVITE_TIMEOUT_MS = 20000;
 
-export default function MuseumExperience({ museum, visitor, demo, onExit }: Props) {
+const VERB: Record<string, string> = { dance: 'dance', hug: 'hug', kiss: 'kiss' };
+const ASK: Record<string, string> = { dance: 'would like to dance with you', hug: 'would like a hug', kiss: 'would like a kiss' };
+
+export default function MuseumExperience({ museum, visitor, companion, demo, onExit }: Props) {
+  const look = useMemo(() => applyTheme(museum.theme ?? 'palace'), [museum.theme]);
   const layout = useMemo(() => buildPalaceLayout(museum), [museum]);
+  // Code running outside React (activities, pets) needs the palace and the local visitor.
+  world.layout = layout;
+  world.selfId = visitor.id;
+
   // Optional ?room=2 starts the visit in that room — useful when testing a long palace.
-  const spawns = useMemo(() => {
+  const start = useMemo(() => {
     const n = typeof window === 'undefined' ? NaN : Number(new URLSearchParams(window.location.search).get('room'));
-    const r = Number.isInteger(n) ? layout.rooms[n] : undefined;
-    if (!r) return layout.spawns;
-    return [[-0.9, r.zFront - 5.5], [0.9, r.zFront - 5.5]] as [number, number][];
+    return (Number.isInteger(n) ? roomSpawn(layout, n) : null) ?? { points: layout.spawns, yaw: 0 };
   }, [layout]);
+  const spawns = start.points;
+
   const wrap = useRef<HTMLDivElement>(null);
   const transport = useRef<Transport | null>(null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -39,37 +56,68 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
   const [muted, setMuted] = useState(false);
   const [help, setHelp] = useState(true);
   const [finalSeen, setFinalSeen] = useState(false);
+  const [coffee, setCoffee] = useState(false);
   const touch = useIsTouch();
+  const plan = planById(museum.plan);
 
-  const { roomIndex, nearby, open, peers, netStatus, onDais, quality, localPartner, set } = useExperience();
+  const {
+    roomIndex, nearby, open, peers, netStatus, onDais, quality, localPartner, incoming, outgoing, toast, companionOn, set,
+  } = useExperience();
 
   useKeyboard();
   useLookDrag(wrap);
 
   // --- start state --------------------------------------------------------
   useEffect(() => {
-    input.yaw = 0; input.pitch = 0.14;
+    input.yaw = start.yaw; input.pitch = 0.14;
     const weak = window.matchMedia('(pointer: coarse)').matches || ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4;
     useExperience.getState().reset();
     set({ quality: weak ? 'low' : 'high' });
     const t = setTimeout(() => setHelp(false), 9000);
     return () => clearTimeout(t);
-  }, [set]);
+  }, [set, start.yaw]);
 
   // --- multiplayer ----------------------------------------------------------
   useEffect(() => {
     const store = useExperience.getState();
+    const onEvent = (ev: ActEvent) => {
+      const s = useExperience.getState();
+      const me = visitor.id;
+      switch (ev.type) {
+        case 'invite':
+          if (ev.anchor) s.set({ incoming: { peer: ev.from, name: s.peers[ev.from]?.name ?? 'Your partner', kind: ev.kind, anchor: ev.anchor, at: Date.now() } });
+          break;
+        case 'cancel':
+          if (s.incoming?.peer === ev.from) s.set({ incoming: null });
+          break;
+        case 'accept':
+          if (s.outgoing?.peer === ev.from && ev.anchor) {
+            if (actors.get(me)?.action !== 'none') endAction(me);
+            applyCouple(me, ev.from, ev.kind, ev.anchor, -1);
+            s.set({ outgoing: null });
+          }
+          break;
+        case 'decline':
+          if (s.outgoing?.peer === ev.from) s.set({ outgoing: null, toast: `${s.outgoing.name} would rather not just now.` });
+          break;
+        case 'end':
+          if (actors.get(me)?.partner === ev.from) clearLocal(me);
+          break;
+      }
+    };
     const handlers: TransportHandlers = {
       onState: (s) => {
-        peerTargets.set(s.id, { x: s.x, y: s.y, z: s.z, ry: s.ry, moving: s.moving, lastSeen: performance.now() });
+        peerTargets.set(s.id, { x: s.x, y: s.y, z: s.z, ry: s.ry, moving: s.moving, action: s.action, lastSeen: performance.now() });
         useExperience.getState().upsertPeer(s);
       },
       onLeave: (id) => { peerTargets.delete(id); useExperience.getState().removePeer(id); },
       onStatus: (status) => store.set({ netStatus: status }),
+      onEvent,
     };
     transport.current = demo
       ? createLocalTransport(museum.id, visitor.id, handlers)
       : createSupabaseTransport(museum.id, visitor.id, handlers);
+    net.send = (ev) => transport.current?.sendEvent(ev);
 
     // A partner whose connection drops simply fades out, and reappears when it returns.
     const sweep = setInterval(() => {
@@ -77,11 +125,22 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
       for (const [id, t] of peerTargets) {
         if (now - t.lastSeen > PEER_TIMEOUT_MS) { peerTargets.delete(id); useExperience.getState().removePeer(id); }
       }
+      // Unanswered proposals lapse quietly.
+      const s = useExperience.getState();
+      if (s.outgoing && Date.now() - s.outgoing.at > INVITE_TIMEOUT_MS) {
+        net.send?.({ type: 'cancel', from: visitor.id, to: s.outgoing.peer, kind: s.outgoing.kind });
+        s.set({ outgoing: null, toast: `${s.outgoing.name} didn’t answer.` });
+      }
+      if (s.incoming && Date.now() - s.incoming.at > INVITE_TIMEOUT_MS) {
+        net.send?.({ type: 'decline', from: visitor.id, to: s.incoming.peer, kind: s.incoming.kind });
+        s.set({ incoming: null });
+      }
     }, 1000);
     return () => {
       clearInterval(sweep);
       transport.current?.close();
       transport.current = null;
+      net.send = undefined;
       peerTargets.clear();
     };
   }, [demo, museum.id, visitor.id]);
@@ -118,6 +177,12 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
     return () => window.removeEventListener('keydown', key);
   }, []);
 
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => useExperience.getState().set({ toast: null }), 3500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
   // --- music ------------------------------------------------------------------
   useEffect(() => {
     const el = audio.current;
@@ -127,10 +192,37 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
     if (!muted) el.play().catch(() => setMuted(true));
   }, [muted, museum.musicVolume]);
 
+  const accept = () => {
+    const inc = useExperience.getState().incoming;
+    if (!inc) return;
+    if (actors.get(visitor.id)?.action !== 'none') endAction(visitor.id);
+    applyCouple(visitor.id, inc.peer, inc.kind, inc.anchor, 1);
+    net.send?.({ type: 'accept', from: visitor.id, to: inc.peer, kind: inc.kind, anchor: inc.anchor });
+    set({ incoming: null });
+  };
+  const decline = () => {
+    const inc = useExperience.getState().incoming;
+    if (inc) net.send?.({ type: 'decline', from: visitor.id, to: inc.peer, kind: inc.kind });
+    set({ incoming: null });
+  };
+  const cancelAsk = () => {
+    const out = useExperience.getState().outgoing;
+    if (out) net.send?.({ type: 'cancel', from: visitor.id, to: out.peer, kind: out.kind });
+    set({ outgoing: null });
+  };
+  const leave = () => (plan.coffeePrompt || demo ? setCoffee(true) : onExit());
+
   const high = quality === 'high';
   const room = layout.rooms[roomIndex]?.room;
   const peerList = Object.values(peers);
   const partner = peerList[0];
+
+  const companionVisitor: Visitor | null = useMemo(
+    () => (companion ? { ...companion, id: `${visitor.id}-companion`, avatar: sanitizeAvatar(companion.avatar, museum.plan) } : null),
+    [companion, visitor.id, museum.plan],
+  );
+  const showCompanion = Boolean(companionVisitor) && companionOn && !localPartner && peerList.length === 0;
+
   const localVisitor: Visitor = useMemo(() => {
     const idx = demo && visitor.name === museum.partnerOne ? 1 : 0;
     return {
@@ -139,6 +231,18 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
       avatar: demo ? DEMO_AVATARS[idx] : { ...DEFAULT_AVATAR, outfitColor: '#7A2E3A', outfit: 'dress', hairStyle: 'long' },
     };
   }, [demo, visitor, museum.partnerOne, museum.partnerTwo]);
+
+  // Every character on screen who brought a pet the package includes.
+  const pets = useMemo(() => {
+    const owners: { id: string; avatar: AvatarConfig }[] = [{ id: visitor.id, avatar: visitor.avatar }];
+    if (showCompanion && companionVisitor) owners.push({ id: companionVisitor.id, avatar: companionVisitor.avatar });
+    if (localPartner) owners.push({ id: localVisitor.id, avatar: localVisitor.avatar });
+    for (const p of peerList) owners.push({ id: p.id, avatar: p.avatar });
+    return owners
+      .map((o) => ({ id: o.id, avatar: sanitizeAvatar(o.avatar, museum.plan) }))
+      .filter((o) => o.avatar.pet !== 'none')
+      .map((o) => ({ id: o.id, kind: o.avatar.pet as PetKind, color: o.avatar.petColor }));
+  }, [visitor, showCompanion, companionVisitor, localPartner, localVisitor, peerList, museum.plan]);
 
   return (
     <div ref={wrap} className="fixed inset-0 touch-none select-none overflow-hidden bg-ink">
@@ -150,15 +254,15 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
           gl={{ antialias: true, powerPreference: 'high-performance', toneMappingExposure: 0.92 }}
           onCreated={() => setTimeout(() => setReady(true), 350)}
         >
-          <color attach="background" args={['#17130F']} />
-          <fog attach="fog" args={['#241A12', 28, 100]} />
-          <ambientLight intensity={0.22} color="#FFF1DC" />
-          <hemisphereLight args={['#FFF4E0', '#6A4E34', 0.3]} />
+          <color attach="background" args={[look.background]} />
+          <fog attach="fog" args={[look.fog, 28, 100]} />
+          <ambientLight intensity={look.ambient[1]} color={look.ambient[0]} />
+          <hemisphereLight args={look.hemi} />
           <directionalLight
             name="sun"
             castShadow={high}
             intensity={0.45}
-            color="#FFE8C8"
+            color={look.sun}
             shadow-mapSize={[1024, 1024]}
             shadow-camera-left={-13}
             shadow-camera-right={13}
@@ -168,12 +272,12 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
             shadow-bias={-0.0005}
           />
           {/* A tiny generated environment gives gold and crystal something to reflect. */}
-          <Environment resolution={128} frames={1} environmentIntensity={0.4}>
-            <color attach="background" args={['#3a2c1e']} />
-            <Lightformer intensity={5} color="#FFE2B0" position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[9, 9, 1]} />
-            <Lightformer intensity={2.5} color="#FFF6E6" position={[-7, 2, 0]} rotation-y={Math.PI / 2} scale={[10, 3, 1]} />
-            <Lightformer intensity={2.5} color="#FFF6E6" position={[7, 2, 0]} rotation-y={-Math.PI / 2} scale={[10, 3, 1]} />
-            <Lightformer intensity={1.5} color="#C6A36B" position={[0, 2, -8]} scale={[10, 4, 1]} />
+          <Environment key={look.id} resolution={128} frames={1} environmentIntensity={0.4}>
+            <color attach="background" args={[look.env.base]} />
+            <Lightformer intensity={5} color={look.env.top} position={[0, 6, 0]} rotation-x={Math.PI / 2} scale={[9, 9, 1]} />
+            <Lightformer intensity={2.5} color={look.env.side} position={[-7, 2, 0]} rotation-y={Math.PI / 2} scale={[10, 3, 1]} />
+            <Lightformer intensity={2.5} color={look.env.side} position={[7, 2, 0]} rotation-y={-Math.PI / 2} scale={[10, 3, 1]} />
+            <Lightformer intensity={1.5} color={look.env.back} position={[0, 2, -8]} scale={[10, 4, 1]} />
           </Environment>
           <PerformanceMonitor onDecline={() => set({ quality: 'low' })} />
 
@@ -184,12 +288,17 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
             roomIndex={roomIndex}
             nearbyId={nearby?.id ?? null}
             onOpen={(m) => set({ open: m })}
+            look={look}
           />
           <LocalPlayer layout={layout} visitor={visitor} spawn={spawns[0]} scheme="wasd" primary transport={transport} shadows={high} />
+          {showCompanion && companionVisitor && (
+            <Companion layout={layout} visitor={companionVisitor} ownerId={visitor.id} shadows={high} />
+          )}
           {localPartner && (
             <LocalPlayer layout={layout} visitor={localVisitor} spawn={spawns[1]} scheme="arrows" primary={false} shadows={high} />
           )}
           {peerList.map((p) => <RemotePlayer key={p.id} peer={p} shadows={high} />)}
+          {pets.map((p) => <Pet key={`${p.id}-${p.kind}`} ownerId={p.id} kind={p.kind} color={p.color} />)}
         </Canvas>
       </SceneBoundary>
 
@@ -225,6 +334,11 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
               : netStatus === 'connecting' ? 'Connecting…'
               : netStatus === 'reconnecting' ? 'Reconnecting…' : 'Offline — exploring alone'}
           </span>
+          {companionVisitor && peerList.length === 0 && !localPartner && (
+            <button className="hud-chip" onClick={() => set({ companionOn: !companionOn })} title="In a solo visit, your partner’s avatar walks with you">
+              {companionOn ? `With ${companionVisitor.name}` : 'Visiting alone'}
+            </button>
+          )}
           {museum.musicUrl && <button className="hud-chip" onClick={() => setMuted((m) => !m)}>{muted ? 'Music off' : 'Music on'}</button>}
           <button className="hud-chip" onClick={() => set({ quality: high ? 'low' : 'high' })}>{high ? 'Quality · high' : 'Quality · light'}</button>
           {!touch && (
@@ -233,26 +347,45 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
             </button>
           )}
           <button className="hud-chip" onClick={() => setHelp((h) => !h)}>Help</button>
-          <button className="hud-chip" onClick={onExit}>Leave</button>
+          <button className="hud-chip" onClick={leave}>Leave</button>
         </div>
 
         {help && (
-          <div className="absolute bottom-44 left-1/2 w-[min(92vw,34rem)] -translate-x-1/2 animate-fade border border-gold/30 bg-ink/70 px-5 py-4 text-center font-sans text-xs leading-relaxed text-ivory/90 backdrop-blur-md sm:bottom-10">
+          <div className="absolute bottom-28 left-1/2 w-[min(92vw,36rem)] -translate-x-1/2 animate-fade border border-gold/30 bg-ink/70 px-5 py-4 text-center font-sans text-xs leading-relaxed text-ivory/90 backdrop-blur-md max-sm:bottom-auto max-sm:top-24">
             {touch
-              ? 'Move with the joystick · drag the scene to look around · tap a golden frame to open a memory'
-              : 'Walk with W A S D (hold Shift to stride) · drag with the mouse to look around · click a golden frame, or press E beside one'}
+              ? 'Move with the joystick · drag to look around · tap a golden frame to open a memory · the buttons on the right are for dancing, hugging and more'
+              : 'Walk with W A S D (Shift to stride) · drag to look · click a golden frame or press E beside one · keys 1–5 to dance, hug, kiss, make a heart or wave · F to sit'}
           </div>
         )}
 
         {nearby && !open && (
-          <button className="pointer-events-auto absolute bottom-10 left-1/2 -translate-x-1/2 animate-fade border border-gold bg-ink/70 px-6 py-3 font-sans text-[11px] uppercase tracking-luxe text-gold backdrop-blur-md hover:bg-gold hover:text-ink max-sm:bottom-44"
+          <button className="pointer-events-auto absolute bottom-28 left-1/2 -translate-x-1/2 animate-fade border border-gold bg-ink/70 px-6 py-3 font-sans text-[11px] uppercase tracking-luxe text-gold backdrop-blur-md hover:bg-gold hover:text-ink max-sm:bottom-44"
             onClick={() => set({ open: nearby })}>
             View “{nearby.title || 'memory'}”{!touch && <span className="ml-3 opacity-60">E</span>}
           </button>
         )}
 
+        {incoming && (
+          <div className="pointer-events-auto absolute left-1/2 top-24 w-[min(92vw,26rem)] -translate-x-1/2 animate-fadeUp border border-gold/60 bg-ink/85 p-5 text-center backdrop-blur-md">
+            <p className="font-serif text-2xl text-ivory">{incoming.name} {ASK[incoming.kind] ?? 'would like a moment together'}</p>
+            <div className="mt-4 flex justify-center gap-3">
+              <button className="btn-gold" onClick={accept}>Yes</button>
+              <button className="btn-ghost" onClick={decline}>Not now</button>
+            </div>
+          </div>
+        )}
+        {outgoing && (
+          <div className="pointer-events-auto absolute left-1/2 top-24 -translate-x-1/2 animate-fade border border-gold/40 bg-ink/80 px-5 py-3 text-center backdrop-blur-md">
+            <p className="text-sm text-ivory">Asking {outgoing.name} to {VERB[outgoing.kind] ?? 'join you'}…</p>
+            <button className="mt-2 font-sans text-[10px] uppercase tracking-[0.2em] text-gold hover:underline" onClick={cancelAsk}>Cancel</button>
+          </div>
+        )}
+        {toast && (
+          <div role="status" className="absolute left-1/2 top-[38%] -translate-x-1/2 animate-fade border border-gold/30 bg-ink/80 px-5 py-3 text-center text-sm text-ivory backdrop-blur-md">{toast}</div>
+        )}
+
         {onDais && !finalSeen && museum.finalMessage && (
-          <div className="pointer-events-auto absolute inset-x-0 bottom-0 animate-fadeUp bg-gradient-to-t from-ink via-ink/90 to-transparent px-6 pb-10 pt-24 text-center">
+          <div className="pointer-events-auto absolute inset-x-0 bottom-0 z-10 animate-fadeUp bg-gradient-to-t from-ink via-ink/90 to-transparent px-6 pb-10 pt-24 text-center">
             <p className="eyebrow">For you</p>
             <p className="mx-auto mt-4 max-w-2xl whitespace-pre-line font-serif text-2xl italic leading-snug text-ivory sm:text-4xl">“{museum.finalMessage}”</p>
             <p className="mt-4 font-serif text-lg text-gold">— {visitor.name === museum.partnerOne ? museum.partnerTwo : museum.partnerOne}</p>
@@ -260,11 +393,13 @@ export default function MuseumExperience({ museum, visitor, demo, onExit }: Prop
           </div>
         )}
 
+        <ActionBar touch={touch} />
         {touch && !open && <Joystick />}
       </div>
 
       {open && <MemoryViewer memory={open} onClose={() => set({ open: null })} />}
-      {museum.musicUrl && <audio ref={audio} src={museum.musicUrl} loop preload="auto" />}
+      {coffee && <CoffeePrompt onDone={() => { setCoffee(false); onExit(); }} />}
+      {museum.musicUrl && plan.music && <audio ref={audio} src={museum.musicUrl} loop preload="auto" />}
     </div>
   );
 }

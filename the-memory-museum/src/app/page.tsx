@@ -11,12 +11,12 @@ const ROOMS = [
 ];
 
 const FEATURES = [
-  ['Two visitors, one palace', 'Each of you enters from your own phone or computer and sees the other walking beside you, in real time.'],
-  ['Your photographs, framed', 'Upload from any device. Portrait or landscape, every picture is hung, lit and captioned automatically.'],
-  ['Characters that look like you', 'Choose skin tone, hair, outfit and colours, and watch your figure turn in a live preview.'],
+  ['Two visitors, one palace', 'Each of you enters from your own phone or computer and sees the other walking beside you, in real time. Visiting alone? Your partner’s avatar keeps you company.'],
+  ['Moments together', 'Dance in the Love Gallery, hug, kiss, make a heart with your hands, or sit down together at a table for two.'],
+  ['Photographs and videos', 'Upload from any device. Every picture is hung in a golden frame; from Premium, videos play right on the wall.'],
+  ['Characters — and pets', 'Choose skin tone, hair, outfit and colours. Bring a cat, a dog, a rabbit, a parrot on your shoulder or a fox.'],
   ['Private by construction', 'Only the two of you can open the doors. Photographs are never given a public address.'],
-  ['Yours to rearrange', 'Rename rooms, repaint walls, reorder memories and rewrite messages whenever you like — no code, no waiting.'],
-  ['Phone, tablet, desktop', 'Walk with the keyboard or a touch joystick. The palace adapts its detail to the device.'],
+  ['Yours to rearrange', 'Rename rooms, repaint walls, reorder memories and rewrite messages whenever you like, on phone, tablet or desktop.'],
 ];
 
 /** Decorative arch motif for the hero, drawn in CSS so the landing page stays light. */
@@ -49,7 +49,7 @@ export default function Home() {
           </p>
           <div className="relative z-10 mt-10 flex animate-fadeUp flex-wrap justify-center gap-4 [animation-delay:.45s]">
             <Link href="/museum/demo" className="btn-gold">Walk through the demo</Link>
-            <Link href="/signup" className="btn-ghost">Create your museum</Link>
+            <Link href="/signup" className="btn-ghost">Create yours free</Link>
           </div>
           <Arches />
         </section>
@@ -95,21 +95,21 @@ export default function Home() {
         <section id="pricing" className="border-t border-gold/15 px-5 py-24">
           <div className="mx-auto max-w-6xl">
             <p className="eyebrow text-center">Pricing</p>
-            <h2 className="mt-4 text-center font-serif text-4xl sm:text-5xl">One payment. Yours to keep.</h2>
-            <div className="mt-14 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
+            <h2 className="mt-4 text-center font-serif text-4xl sm:text-5xl">Start free. Keep it forever.</h2>
+            <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {PLANS.map((p) => (
-                <article key={p.id} className={`flex flex-col border p-7 ${p.id === 'premium' ? 'border-gold bg-gold/[0.07]' : 'border-gold/20'}`}>
+                <article key={p.id} className={`flex flex-col border p-6 ${p.id === 'premium' ? 'border-gold bg-gold/[0.07]' : 'border-gold/20'}`}>
                   <p className="eyebrow">{p.id === 'premium' ? 'Most chosen' : p.tagline}</p>
-                  <h3 className="mt-3 font-serif text-3xl">{p.name}</h3>
+                  <h3 className="mt-3 font-serif text-2xl">{p.name}</h3>
                   <p className="mt-2 font-serif text-5xl text-gold">{p.price}</p>
                   <ul className="mt-6 flex-1 space-y-3 text-sm text-beige">
                     {p.features.map((f) => <li key={f} className="flex gap-3"><span className="text-gold">◆</span>{f}</li>)}
                   </ul>
-                  <Link href="/signup" className={`mt-8 ${p.id === 'premium' ? 'btn-gold' : 'btn-ghost'}`}>{p.id === 'custom' ? 'Enquire' : 'Begin'}</Link>
+                  <Link href="/signup" className={`mt-8 ${p.id === 'premium' ? 'btn-gold' : 'btn-ghost'}`}>{p.id === 'custom' ? 'Enquire' : p.id === 'free' ? 'Start free' : 'Begin'}</Link>
                 </article>
               ))}
             </div>
-            <p className="mt-6 text-center text-xs text-beige/60">Introductory prices. Payment is arranged directly with LAUGNA DIGITALE while the platform is in preview.</p>
+            <p className="mt-6 text-center text-xs text-beige/60">One-time prices in US dollars. Free museums ask visitors, once, whether they’d like to buy us a $2 coffee — always skippable. While the platform is in preview, payment is arranged directly with LAUGNA DIGITALE.</p>
           </div>
         </section>
 

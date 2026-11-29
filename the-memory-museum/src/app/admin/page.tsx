@@ -178,11 +178,11 @@ function Admin({ userId }: { userId: string }) {
 
       {data && tab === 'Settings' && (
         <section className="mt-8 grid gap-6 lg:grid-cols-2">
-          <div className="card">
+          <div className="card overflow-x-auto">
             <h2 className="font-serif text-2xl">Packages</h2>
             <table className="mt-4 w-full border-collapse">
-              <thead><tr className="border-b border-gold/20"><th className={th}>Package</th><th className={th}>Price</th><th className={th}>Rooms</th><th className={th}>Photographs</th><th className={th}>Video</th></tr></thead>
-              <tbody>{PLANS.map((p) => <tr key={p.id} className="border-b border-gold/10"><td className={td}>{p.name}</td><td className={`${td} text-gold`}>{p.price}</td><td className={td}>{p.maxRooms}</td><td className={td}>{p.maxPhotos}</td><td className={td}>{p.video ? 'Yes' : '—'}</td></tr>)}</tbody>
+              <thead><tr className="border-b border-gold/20"><th className={th}>Package</th><th className={th}>Price</th><th className={th}>Rooms</th><th className={th}>Photos</th><th className={th}>Video</th><th className={th}>Music</th><th className={th}>Pets</th></tr></thead>
+              <tbody>{PLANS.map((p) => <tr key={p.id} className="border-b border-gold/10"><td className={td}>{p.name}</td><td className={`${td} text-gold`}>{p.price}</td><td className={td}>{p.maxRooms}</td><td className={td}>{p.maxPhotos}</td><td className={td}>{p.video ? 'Yes' : '—'}</td><td className={td}>{p.music ? 'Yes' : '—'}</td><td className={`${td} text-xs`}>{p.pets.join(', ') || '—'}</td></tr>)}</tbody>
             </table>
             <p className="mt-4 text-xs leading-relaxed text-beige/70">Limits are enforced in the database (function <code>plan_limit</code>) and mirrored in <code>src/lib/plans.ts</code>. Change both together. Prices are proposals to validate before launch.</p>
           </div>

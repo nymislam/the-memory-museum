@@ -1,13 +1,13 @@
 import { getSupabase } from '../supabase/client';
 import { prepareImage } from '../images';
 import { AUDIO_TYPES, MAX_VIDEO_BYTES, VIDEO_TYPES } from '../validation';
-import type { AvatarConfig, PlanId, RoomKind } from '../types';
+import type { AvatarConfig, PlanId, RoomKind, ThemeId } from '../types';
 import { MEMORY_BUCKET } from './museum';
 
 /** Database rows as the dashboards use them. */
 export interface MuseumRow { id: string; owner_id: string; name: string; slug: string; status: 'draft' | 'published'; plan: PlanId; created_at: string }
 export interface CoupleRow { partner_one_name: string; partner_two_name: string; anniversary_date: string | null }
-export interface SettingsRow { welcome_message: string; final_message: string; music_path: string | null; music_volume: number; allow_partner_edit: boolean }
+export interface SettingsRow { welcome_message: string; final_message: string; music_path: string | null; music_volume: number; allow_partner_edit: boolean; theme?: ThemeId | null }
 export interface RoomRow { id: string; kind: RoomKind; title: string; subtitle: string; position: number; width: number; depth: number; height: number; wall_color: string }
 export interface AssetRow { id: string; storage_path: string; mime_type: string; width: number; height: number }
 export interface MemoryRow { id: string; room_id: string; asset_id: string | null; title: string; caption: string; message: string; memory_date: string | null; position: number; asset: AssetRow | null; url: string | null }

@@ -7,10 +7,11 @@ import {
   replaceMemoryImage, revokeInvitation, setMusic, swapPositions, updateRow,
   type EditorData, type MemoryRow, type RoomRow,
 } from '@/lib/data/editor';
-import { PLANS, planById } from '@/lib/plans';
+import { PLANS, THEME_LABEL, planById, themeFor } from '@/lib/plans';
 import { firstError, memorySchema, museumSchema, roomSchema } from '@/lib/validation';
 import type { PlanId } from '@/lib/types';
 import { AvatarEditor } from './AvatarEditor';
+import { GiftShare } from '@/components/gift/GiftShare';
 
 const TABS = ['Museum', 'Rooms', 'Memories', 'Avatar', 'Sharing', 'Privacy'] as const;
 type Tab = (typeof TABS)[number];
@@ -83,7 +84,7 @@ export function MuseumEditor({ museumId, userId, isAdmin }: Props) {
         {tab === 'Museum' && <MuseumTab {...ctx} />}
         {tab === 'Rooms' && <RoomsTab {...ctx} />}
         {tab === 'Memories' && <MemoriesTab {...ctx} />}
-        {tab === 'Avatar' && <AvatarEditor museumId={museum.id} userId={userId} row={data.avatars.find((a) => a.user_id === userId)} onSaved={reload} />}
+        {tab === 'Avatar' && <AvatarEditor museumId={museum.id} userId={userId} row={data.avatars.find((a) => a.user_id === userId)} plan={plan} onSaved={reload} />}
         {tab === 'Sharing' && <SharingTab {...ctx} />}
         {tab === 'Privacy' && <PrivacyTab {...ctx} onGone={() => router.push(isAdmin && !isOwner ? '/admin' : '/dashboard')} />}
       </div>
@@ -134,6 +135,21 @@ function MuseumTab({ data, run, busy, canEdit, isOwner, isAdmin }: Ctx) {
           <Field label="Partner’s name"><input className="input" value={f.two} maxLength={40} onChange={(e) => set({ two: e.target.value })} /></Field>
         </div>
         <Field label="Together since" hint="Shown above the first arch."><input type="date" className="input" value={f.anniversary} onChange={(e) => set({ anniversary: e.target.value })} /></Field>
+        <Field label="Museum style" hint={planById(museum.plan).themes.length > 1 ? 'Changes the look of every room.' : 'The gold Royal Palace is included from the Premium Museum.'}>
+          <div className="flex flex-wrap gap-2">
+            {(['modern', 'palace'] as const).map((t) => {
+              const allowed = planById(museum.plan).themes.includes(t);
+              const current = themeFor(settings.theme, museum.plan) === t;
+              return (
+                <button key={t} type="button" disabled={!owner || !allowed || busy}
+                  className={`border px-4 py-2 text-sm transition ${current ? 'border-gold bg-gold text-ink' : 'border-gold/40 text-ivory hover:border-gold'} disabled:opacity-40`}
+                  onClick={() => run(() => updateRow('museum_settings', { museum_id: museum.id }, { theme: t }), 'Style changed.')}>
+                  {THEME_LABEL[t]}{!allowed && ' · Premium'}
+                </button>
+              );
+            })}
+          </div>
+        </Field>
         {isAdmin && (
           <Field label="Package (administrators only)">
             <select className="input" value={museum.plan} onChange={(e) => run(() => updateRow('museums', { id: museum.id }, { plan: e.target.value as PlanId }), 'Package changed.')}>
@@ -148,14 +164,14 @@ function MuseumTab({ data, run, busy, canEdit, isOwner, isAdmin }: Ctx) {
         <Field label="Welcome message" hint="Shown on the private welcome page before entering.">
           <textarea className="input min-h-24" value={f.welcome} maxLength={600} onChange={(e) => set({ welcome: e.target.value })} />
         </Field>
-        <Field label="Final message" hint="Revealed when a visitor steps onto the dais in the last room.">
+        <Field label="Final message" hint="Revealed in the cinema room, when a visitor steps onto the dais beneath the screen.">
           <textarea className="input min-h-28" value={f.final} maxLength={1200} onChange={(e) => set({ final: e.target.value })} />
         </Field>
       </fieldset>
 
-      <fieldset disabled={!owner || busy} className="card space-y-4">
+      <fieldset disabled={!owner || busy || !planById(museum.plan).music} className="card space-y-4">
         <h2 className="font-serif text-2xl">Background music</h2>
-        <p className="text-sm text-beige">{settings.music_path ? 'A track is set. It plays softly once a visitor enters.' : 'No music yet. Upload an MP3, M4A or OGG you have the right to use.'}</p>
+        <p className="text-sm text-beige">{!planById(museum.plan).music ? 'Background music is included from the Premium Museum.' : settings.music_path ? 'A track is set. It plays softly once a visitor enters.' : 'No music yet. Upload an MP3, M4A or OGG you have the right to use.'}</p>
         <div className="flex flex-wrap items-center gap-3">
           <label className="btn-small cursor-pointer">{settings.music_path ? 'Replace track' : 'Upload track'}
             <input type="file" accept="audio/mpeg,audio/mp4,audio/ogg" className="hidden" onChange={(e) => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void run(() => setMusic(museum.id, settings.music_path, file), 'Music updated.'); }} />
@@ -363,14 +379,18 @@ function SharingTab({ data, run, busy }: Ctx) {
           </>
         ) : (
           <>
-            <p className="text-sm leading-relaxed text-beige">Create a private link and send it yourself. It works once, for one person, and expires after 14 days. They sign in, accept, and become the second — and only other — visitor.</p>
+            <p className="text-sm leading-relaxed text-beige">Create a private link and send it yourself — as a surprise gift with a heart card and QR code, or as a plain link. It works once, for one person, and expires after 14 days. They sign in, accept, and become the second — and only other — visitor.</p>
             <Field label="Partner’s email (optional, for your own reference)"><input type="email" className="input" value={email} maxLength={254} onChange={(e) => setEmail(e.target.value)} /></Field>
-            <button className="btn-gold" disabled={busy} onClick={() => run(async () => { const token = await createInvitation(data.museum.id, email.trim()); setLink(`${window.location.origin}/invite/${token}`); setCopied(false); }, 'Invitation created. Copy the link now — it is shown only once.')}>Create private link</button>
+            <button className="btn-gold" disabled={busy} onClick={() => run(async () => { const token = await createInvitation(data.museum.id, email.trim()); setLink(token); setCopied(false); }, 'Invitation created. Copy or share it now — it is shown only once.')}>Create private link</button>
             {link && (
-              <div className="space-y-2 border border-gold/40 p-3">
-                <p className="break-all font-mono text-xs text-ivory">{link}</p>
-                <button className="btn-small" onClick={() => { void navigator.clipboard.writeText(link).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy link'}</button>
-              </div>
+              <>
+                <GiftShare link={`${window.location.origin}/gift/${link}`} from={data.couple.partner_one_name || 'Me'} museumName={data.museum.name} />
+                <div className="space-y-2 border border-gold/40 p-3">
+                  <p className="text-xs text-beige">Or the plain invitation link:</p>
+                  <p className="break-all font-mono text-xs text-ivory">{`${window.location.origin}/invite/${link}`}</p>
+                  <button className="btn-small" onClick={() => { void navigator.clipboard.writeText(`${window.location.origin}/invite/${link}`).then(() => setCopied(true)); }}>{copied ? 'Copied' : 'Copy link'}</button>
+                </div>
+              </>
             )}
           </>
         )}

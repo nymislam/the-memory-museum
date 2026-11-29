@@ -1,5 +1,5 @@
 'use client';
-import { memo, useMemo } from 'react';
+import { createContext, memo, useContext, useMemo } from 'react';
 import * as THREE from 'three';
 import { Instance, Instances, MeshReflectorMaterial, Sparkles } from '@react-three/drei';
 import {
@@ -11,6 +11,12 @@ import { ceilingTexture, marbleTexture, panelTexture } from './textures';
 import { BRONZE, CRYSTAL, FLAME, GOLD, GOLD_SOFT, STONE } from './materials';
 import { Label } from './Label';
 import { PhotoFrame } from './PhotoFrame';
+import { Furniture } from './Furniture';
+import { THEME_LOOKS, type ThemeLook } from './theme';
+import { CinemaScreen } from './CinemaScreen';
+
+const Look = createContext<ThemeLook>(THEME_LOOKS.palace);
+const useLook = () => useContext(Look);
 
 interface PalaceProps {
   layout: PalaceLayout;
@@ -19,14 +25,16 @@ interface PalaceProps {
   roomIndex: number;
   nearbyId: string | null;
   onOpen: (m: MemoryData) => void;
+  look: ThemeLook;
 }
 
-export function Palace({ layout, museum, quality, roomIndex, nearbyId, onOpen }: PalaceProps) {
+export function Palace({ layout, museum, quality, roomIndex, nearbyId, onOpen, look }: PalaceProps) {
   return (
+    <Look.Provider value={look}>
     <group>
       <Floor layout={layout} reflective={quality === 'high'} />
       {layout.rooms.map((r) => (
-        <group key={r.room.id}>
+        <group key={r.room.id} position={[r.xf.px, 0, r.xf.pz]} rotation={[0, r.xf.rot, 0]}>
           <RoomShell r={r} layout={layout} museum={museum} lit={Math.abs(r.index - Math.max(roomIndex, 0)) <= 2 || quality === 'high'} />
           {r.frames.map((f) => (
             <PhotoFrame
@@ -39,14 +47,18 @@ export function Palace({ layout, museum, quality, roomIndex, nearbyId, onOpen }:
           ))}
         </group>
       ))}
-      {layout.corridors.map((c) => <CorridorShell key={c.index} c={c} />)}
+      {layout.corridors.map((c) => <CorridorShell key={`${c.xf.px}:${c.xf.pz}`} c={c} />)}
+      <Furniture items={layout.furniture} />
     </group>
+    </Look.Provider>
   );
 }
 
 /* ------------------------------------------------------------------ floor */
 
 function Floor({ layout, reflective }: { layout: PalaceLayout; reflective: boolean }) {
+  const look = useLook();
+  const modern = look.id === 'modern';
   const b = layout.bounds;
   const w = b.maxX - b.minX;
   const d = b.maxZ - b.minZ;
@@ -61,11 +73,11 @@ function Floor({ layout, reflective }: { layout: PalaceLayout; reflective: boole
       <planeGeometry args={[w, d]} />
       {reflective ? (
         <MeshReflectorMaterial
-          map={map}
+          map={modern ? null : map}
           resolution={1024}
-          mirror={0.5}
-          mixStrength={0.55}
-          color="#e2d8c8"
+          mirror={modern ? 0.3 : 0.5}
+          mixStrength={modern ? 0.25 : 0.55}
+          color={look.floor}
           mixBlur={0.6}
           blur={[220, 80]}
           roughness={0.35}
@@ -75,7 +87,7 @@ function Floor({ layout, reflective }: { layout: PalaceLayout; reflective: boole
           maxDepthThreshold={1.3}
         />
       ) : (
-        <meshStandardMaterial map={map} color="#e2d8c8" roughness={0.22} metalness={0.12} />
+        <meshStandardMaterial map={modern ? null : map} color={look.floor} roughness={modern ? 0.4 : 0.22} metalness={modern ? 0 : 0.12} />
       )}
     </mesh>
   );
@@ -84,60 +96,59 @@ function Floor({ layout, reflective }: { layout: PalaceLayout; reflective: boole
 /* ------------------------------------------------------------------ walls */
 
 function usePanelMaterial(color: string, repeatX: number, repeatY = 1) {
+  const modern = useLook().id === 'modern';
   return useMemo(() => {
+    if (modern) return new THREE.MeshStandardMaterial({ color, roughness: 0.92, metalness: 0 });
     const map = panelTexture().clone();
     map.repeat.set(repeatX, repeatY);
     map.needsUpdate = true;
     return new THREE.MeshStandardMaterial({ map, color, roughness: 0.82, metalness: 0.02 });
-  }, [color, repeatX, repeatY]);
+  }, [color, repeatX, repeatY, modern]);
 }
 
-function SideWall({ x, zMid, len, height, color }: { x: number; zMid: number; len: number; height: number; color: string }) {
-  const mat = usePanelMaterial(color, Math.max(1, Math.round(len / 3.4)));
-  return (
-    <mesh position={[x, height / 2, zMid]} material={mat}>
-      <boxGeometry args={[WALL_T, height, len]} />
-    </mesh>
-  );
-}
-
-/** A wall across the palace axis. With `door`, a true arched opening is cut out of it. */
-function CrossWall({ z, width, height, color, door }: { z: number; width: number; height: number; color: string; door: boolean }) {
-  const W = width + WALL_T * 2;
+/**
+ * A panelled wall, extruded WALL_T thick along its local +z. With `door`,
+ * a true arched opening is cut out of it, centred `door` metres along its length.
+ */
+function DoorWall({ length, height, color, door }: { length: number; height: number; color: string; door: number | null }) {
   const geometry = useMemo(() => {
     const shape = new THREE.Shape();
-    shape.moveTo(-W / 2, 0); shape.lineTo(W / 2, 0); shape.lineTo(W / 2, height); shape.lineTo(-W / 2, height); shape.closePath();
-    if (door) {
+    shape.moveTo(-length / 2, 0); shape.lineTo(length / 2, 0); shape.lineTo(length / 2, height); shape.lineTo(-length / 2, height); shape.closePath();
+    if (door !== null) {
       const r = DOOR_W / 2;
       const hole = new THREE.Path();
-      hole.moveTo(-r, 0);
-      hole.lineTo(-r, DOOR_H - r);
-      hole.absarc(0, DOOR_H - r, r, Math.PI, 0, true);
-      hole.lineTo(r, 0);
+      hole.moveTo(door - r, 0);
+      hole.lineTo(door - r, DOOR_H - r);
+      hole.absarc(door, DOOR_H - r, r, Math.PI, 0, true);
+      hole.lineTo(door + r, 0);
       hole.closePath();
       shape.holes.push(hole);
     }
     return new THREE.ExtrudeGeometry(shape, { depth: WALL_T, bevelEnabled: false, curveSegments: 24 });
-  }, [W, height, door]);
+  }, [length, height, door]);
   // Extrude UVs are in metres, so the panel texture repeats per metre here.
   const mat = usePanelMaterial(color, 1 / 3.4, 1 / height);
+  const modern = useLook().id === 'modern';
   const r = DOOR_W / 2;
+  const t = modern ? 0.45 : 1;   // slimmer trims in the modern gallery
   return (
-    <group position={[0, 0, z]}>
+    <group>
       <mesh geometry={geometry} material={mat} />
-      {door && [-0.03, WALL_T + 0.03].map((dz) => (
-        <group key={dz} position={[0, 0, dz]}>
+      {door !== null && [-0.03, WALL_T + 0.03].map((dz) => (
+        <group key={dz} position={[door, 0, dz]}>
           <mesh position={[0, DOOR_H - r, 0]} material={GOLD}>
-            <torusGeometry args={[r + 0.09, 0.075, 10, 40, Math.PI]} />
+            <torusGeometry args={[r + 0.09, 0.075 * t, 10, 40, Math.PI]} />
           </mesh>
           {[-1, 1].map((s) => (
             <mesh key={s} position={[s * (r + 0.09), (DOOR_H - r) / 2, 0]} material={GOLD}>
-              <boxGeometry args={[0.15, DOOR_H - r, 0.09]} />
+              <boxGeometry args={[0.15 * t, DOOR_H - r, 0.09]} />
             </mesh>
           ))}
-          <mesh position={[0, DOOR_H + 0.16, 0]} material={GOLD}>
-            <octahedronGeometry args={[0.13]} />
-          </mesh>
+          {!modern && (
+            <mesh position={[0, DOOR_H + 0.16, 0]} material={GOLD}>
+              <octahedronGeometry args={[0.13]} />
+            </mesh>
+          )}
         </group>
       ))}
     </group>
@@ -220,6 +231,7 @@ function Sconce({ x, z, face }: { x: number; z: number; face: number }) {
 }
 
 function Ceiling({ width, depth, y, zMid }: { width: number; depth: number; y: number; zMid: number }) {
+  const modern = useLook().id === 'modern';
   const map = useMemo(() => {
     const t = ceilingTexture().clone();
     t.repeat.set(Math.max(1, Math.round(width / 3.5)), Math.max(1, Math.round(depth / 3.5)));
@@ -229,8 +241,23 @@ function Ceiling({ width, depth, y, zMid }: { width: number; depth: number; y: n
   return (
     <mesh position={[0, y, zMid]} rotation={[Math.PI / 2, 0, 0]}>
       <planeGeometry args={[width + WALL_T * 2, depth + WALL_T * 2]} />
-      <meshStandardMaterial map={map} roughness={0.9} />
+      {modern ? <meshStandardMaterial color="#FBFAF8" roughness={0.95} /> : <meshStandardMaterial map={map} roughness={0.9} />}
     </mesh>
+  );
+}
+
+/** Modern White: a recessed light panel in place of a chandelier. */
+function LightPanel({ position, light, color }: { position: [number, number, number]; light: boolean; color: string }) {
+  return (
+    <group position={[position[0], position[1] + 0.48, position[2]]}>
+      {[-1.1, 0, 1.1].map((dz) => (
+        <mesh key={dz} position={[0, -0.005, dz]} rotation={[Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[3.2, 0.16]} />
+          <meshBasicMaterial color="#FFFFFF" toneMapped={false} />
+        </mesh>
+      ))}
+      {light && <pointLight position={[0, -1.2, 0]} color={color} intensity={110} distance={30} decay={2} />}
+    </group>
   );
 }
 
@@ -240,70 +267,98 @@ function RoomShell({ r, layout, museum, lit }: { r: RoomLayout; layout: PalaceLa
   const { width, depth, height, zFront, zBack } = r;
   const zMid = (zFront + zBack) / 2;
   const hw = width / 2;
-  const color = r.room.wallColor;
-  const dark = isDark(color);
-  const prev = layout.rooms[r.index - 1];
-  const next = layout.rooms[r.index + 1];
+  const look = useLook();
+  const modern = look.id === 'modern';
+  const dark = isDark(r.room.wallColor);
+  const color = look.wall(r.room.wallColor, dark);
+  const prev = r.prev !== null ? layout.rooms[r.prev] : null;
+  const next = r.next !== null ? layout.rooms[r.next] : null;
   const isEntrance = r.index === 0;
   const names = [museum.partnerOne, museum.partnerTwo].filter(Boolean).join('  &  ');
+  const sign = { size: 54, font: 'sans' as const, spacing: 0.3, color: dark ? look.sign[1] : look.sign[0], weight: 500 };
+  const doorOn = (side: -1 | 1) => r.sideDoors.find((d) => d.side === side) ?? null;
+  const wallLen = depth + WALL_T * 2;
+
+  /** Skirting / rail pieces along a side wall, interrupted by its door. */
+  const runs = (side: -1 | 1): [number, number][] => {
+    const d = doorOn(side);
+    if (!d) return [[zFront, zBack]];
+    return [[zFront, d.z + DOOR_W / 2 + 0.1], [d.z - DOOR_W / 2 - 0.1, zBack]];
+  };
 
   return (
     <group>
-      <SideWall x={-hw - WALL_T / 2} zMid={zMid} len={depth + WALL_T * 2} height={height} color={color} />
-      <SideWall x={hw + WALL_T / 2} zMid={zMid} len={depth + WALL_T * 2} height={height} color={color} />
-      <CrossWall z={zFront} width={width} height={height} color={color} door={r.hasFrontDoor} />
-      <CrossWall z={zBack - WALL_T} width={width} height={height} color={color} door={r.hasBackDoor} />
+      {/* side walls: rotated so their length runs along z, door cut where a wing opens */}
+      {([-1, 1] as const).map((side) => {
+        const d = doorOn(side);
+        return (
+          <group key={side} position={[side < 0 ? -hw - WALL_T : hw, 0, zMid]} rotation={[0, Math.PI / 2, 0]}>
+            <DoorWall length={wallLen} height={height} color={color} door={d ? zMid - d.z : null} />
+          </group>
+        );
+      })}
+      <group position={[0, 0, zFront]}>
+        <DoorWall length={width + WALL_T * 2} height={height} color={color} door={r.hasFrontDoor ? 0 : null} />
+      </group>
+      <group position={[0, 0, zBack - WALL_T]}>
+        <DoorWall length={width + WALL_T * 2} height={height} color={color} door={r.hasBackDoor ? 0 : null} />
+      </group>
       <Ceiling width={width} depth={depth} y={height} zMid={zMid} />
 
       {/* cornice, picture rail and skirting */}
-      {[-1, 1].map((s) => (
+      {([-1, 1] as const).map((s) => (
         <group key={s}>
-          <mesh position={[s * (hw - 0.09), height - 0.2, zMid]} material={GOLD}><boxGeometry args={[0.18, 0.2, depth]} /></mesh>
-          <mesh position={[s * (hw - 0.05), height - 0.5, zMid]} material={STONE}><boxGeometry args={[0.1, 0.34, depth]} /></mesh>
-          <mesh position={[s * (hw - 0.03), 0.14, zMid]} material={dark ? GOLD_SOFT : BRONZE}><boxGeometry args={[0.06, 0.28, depth]} /></mesh>
+          {!modern && <mesh position={[s * (hw - 0.09), height - 0.2, zMid]} material={GOLD}><boxGeometry args={[0.18, 0.2, depth]} /></mesh>}
+          {!modern && <mesh position={[s * (hw - 0.05), height - 0.5, zMid]} material={STONE}><boxGeometry args={[0.1, 0.34, depth]} /></mesh>}
+          {runs(s).map(([a, b]) => (
+            <mesh key={a} position={[s * (hw - 0.03), 0.14, (a + b) / 2]} material={dark ? GOLD_SOFT : BRONZE}><boxGeometry args={[0.06, 0.28, a - b]} /></mesh>
+          ))}
         </group>
       ))}
-      {[zFront - 0.09, zBack + 0.09].map((z) => (
+      {!modern && [zFront - 0.09, zBack + 0.09].map((z) => (
         <mesh key={z} position={[0, height - 0.2, z]} material={GOLD}><boxGeometry args={[width, 0.2, 0.18]} /></mesh>
       ))}
 
       {r.columns.map(([x, z]) => <Column key={`${x}:${z}`} x={x} z={z} height={height} />)}
-      {r.chandeliers.map((p, i) => <Chandelier key={i} position={p} light={lit} big={height >= 7.5} />)}
+      {r.chandeliers.map((p, i) => (modern
+        ? <LightPanel key={i} position={p} light={lit} color={look.lamp} />
+        : <Chandelier key={i} position={p} light={lit} big={height >= 7.5} />))}
 
       {/* wayfinding above the arches */}
       {next && (
-        <Label
-          lines={[{ text: next.room.title.toUpperCase(), size: 54, font: 'sans', spacing: 0.3, color: dark ? '#E6CFA0' : '#8A6A3C', weight: 500 }]}
-          width={Math.min(5.2, width - 3)}
-          position={[0, DOOR_H + 0.62, zBack + 0.02]}
-        />
+        <Label lines={[{ text: next.room.title.toUpperCase(), ...sign }]} width={Math.min(5.2, width - 3)} position={[0, DOOR_H + 0.62, zBack + 0.02]} />
       )}
       {prev && (
-        <Label
-          lines={[{ text: prev.room.title.toUpperCase(), size: 54, font: 'sans', spacing: 0.3, color: dark ? '#E6CFA0' : '#8A6A3C', weight: 500 }]}
-          width={Math.min(5.2, width - 3)}
-          position={[0, DOOR_H + 0.62, zFront - 0.02]}
-          rotation={[0, Math.PI, 0]}
-        />
+        <Label lines={[{ text: prev.room.title.toUpperCase(), ...sign }]} width={Math.min(5.2, width - 3)} position={[0, DOOR_H + 0.62, zFront - 0.02]} rotation={[0, Math.PI, 0]} />
       )}
+      {r.sideDoors.map((d) => (
+        <Label
+          key={d.side}
+          lines={[{ text: layout.rooms[d.to].room.title.toUpperCase(), ...sign }]}
+          width={Math.min(5.2, depth - 4)}
+          position={[d.side * (hw - 0.02), DOOR_H + 0.75, d.z]}
+          rotation={[0, -d.side * Math.PI / 2, 0]}
+        />
+      ))}
 
       {isEntrance && (
         <>
           {/* the couple's names over the first arch */}
           <Label
             lines={[
-              { text: 'THE MEMORY MUSEUM OF', size: 40, font: 'sans', spacing: 0.42, color: '#8A6A3C' },
-              { text: names || museum.name, size: 150, weight: 500, color: '#B08A52', gap: 18 },
-              ...(museum.anniversary ? [{ text: `SINCE ${new Date(`${museum.anniversary}T00:00:00`).getFullYear()}`, size: 36, font: 'sans' as const, spacing: 0.5, color: '#8A6A3C', gap: 22 }] : []),
+              { text: 'THE MEMORY MUSEUM OF', size: 40, font: 'sans', spacing: 0.42, color: look.title[0] },
+              { text: names || museum.name, size: 150, weight: 500, color: look.title[1], gap: 18 },
+              ...(museum.anniversary ? [{ text: `SINCE ${new Date(`${museum.anniversary}T00:00:00`).getFullYear()}`, size: 36, font: 'sans' as const, spacing: 0.5, color: look.title[0], gap: 22 }] : []),
             ]}
             width={Math.min(8.5, width - 4)}
             position={[0, Math.min(height - 1.5, DOOR_H + 2.2), zBack + 0.03]}
           />
-          <GrandDoors z={zFront - 0.01} />
+          {!modern && <GrandDoors z={zFront - 0.01} />}
         </>
       )}
 
       {r.dais && <Dais zBack={zBack} dais={r.dais} />}
+      {r.screen && <CinemaScreen screen={r.screen} museum={museum} active={lit} modern={modern} />}
     </group>
   );
 }
@@ -346,7 +401,7 @@ function Dais({ zBack, dais }: { zBack: number; dais: NonNullable<RoomLayout['da
           </group>
         );
       })}
-      <Sparkles count={70} scale={[dais.width - 1, 4, dais.depth]} position={[0, 2.4, zBack + dais.depth / 2]} size={3.2} speed={0.25} opacity={0.75} color="#E6C88F" />
+      <Sparkles count={70} scale={[dais.width - 1, 4, dais.depth]} position={[0, 2.4, zBack + dais.depth / 2]} size={3.2} speed={0.25} opacity={0.75} color={useLook().id === 'modern' ? '#FFFFFF' : '#E6C88F'} />
     </group>
   );
 }
@@ -354,34 +409,39 @@ function Dais({ zBack, dais }: { zBack: number; dais: NonNullable<RoomLayout['da
 /* --------------------------------------------------------------- corridor */
 
 function CorridorShell({ c }: { c: CorridorLayout }) {
-  const len = c.zStart - c.zEnd;
-  const zMid = (c.zStart + c.zEnd) / 2;
+  const len = c.len;
+  const zMid = -len / 2;
   const hw = CORRIDOR_W / 2;
-  const mat = usePanelMaterial('#EFE4D2', Math.max(1, Math.round(len / 3.2)));
+  const look = useLook();
+  const modern = look.id === 'modern';
+  const mat = usePanelMaterial(modern ? '#F6F4F0' : '#EFE4D2', Math.max(1, Math.round(len / 3.2)));
   return (
-    <group>
+    <group position={[c.xf.px, 0, c.xf.pz]} rotation={[0, c.xf.rot, 0]}>
       {[-1, 1].map((s) => (
         <group key={s}>
           <mesh position={[s * (hw + WALL_T / 2), CORRIDOR_H / 2, zMid]} material={mat}>
             <boxGeometry args={[WALL_T, CORRIDOR_H, len]} />
           </mesh>
-          <mesh position={[s * (hw - 0.07), CORRIDOR_H - 0.16, zMid]} material={GOLD}><boxGeometry args={[0.14, 0.16, len]} /></mesh>
+          {!modern && <mesh position={[s * (hw - 0.07), CORRIDOR_H - 0.16, zMid]} material={GOLD}><boxGeometry args={[0.14, 0.16, len]} /></mesh>}
           <mesh position={[s * (hw - 0.03), 0.14, zMid]} material={BRONZE}><boxGeometry args={[0.06, 0.28, len]} /></mesh>
-          <Sconce x={s * hw} z={zMid} face={-s} />
+          {!modern && <Sconce x={s * hw} z={zMid} face={-s} />}
         </group>
       ))}
       <Ceiling width={CORRIDOR_W} depth={len - WALL_T * 2} y={CORRIDOR_H} zMid={zMid} />
       {/* a runner of dark marble marks the passage */}
-      <mesh position={[0, 0.006, zMid]} rotation={[-Math.PI / 2, 0, 0]}>
-        <planeGeometry args={[1.9, len + WALL_T * 2]} />
-        <meshStandardMaterial color="#6B1F2A" roughness={0.85} />
-      </mesh>
-      {[-1, 1].map((s) => (
+      {!modern && (
+        <mesh position={[0, 0.006, zMid]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[1.9, len + WALL_T * 2]} />
+          <meshStandardMaterial color="#6B1F2A" roughness={0.85} />
+        </mesh>
+      )}
+      {!modern && [-1, 1].map((s) => (
         <mesh key={s} position={[s * 0.98, 0.008, zMid]} rotation={[-Math.PI / 2, 0, 0]} material={GOLD_SOFT}>
           <planeGeometry args={[0.06, len + WALL_T * 2]} />
         </mesh>
       ))}
-      <pointLight position={[0, 3.2, zMid]} color="#FFD9A0" intensity={28} distance={12} decay={2} />
+      {modern && <LightPanel position={[0, CORRIDOR_H - 0.5, zMid]} light={false} color={look.lamp} />}
+      <pointLight position={[0, 3.2, zMid]} color={modern ? '#FFFFFF' : '#FFD9A0'} intensity={28} distance={12} decay={2} />
     </group>
   );
 }

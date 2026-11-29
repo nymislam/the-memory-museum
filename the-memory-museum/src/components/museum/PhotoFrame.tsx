@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { ThreeEvent } from '@react-three/fiber';
 import type { PlacedMemory } from '@/lib/palace/layout';
@@ -30,8 +30,37 @@ export function PhotoFrame({ placed, active, highlighted, onOpen }: Props) {
 
   useEffect(() => { if (active) setWanted(true); }, [active]);
 
+  const video = useRef<HTMLVideoElement | null>(null);
+
   useEffect(() => {
-    if (!wanted || !memory.imageUrl) return;
+    if (!wanted) return;
+    // Video memories play silently in the frame; the memory viewer plays them with sound.
+    if (memory.kind === 'video' && memory.videoUrl) {
+      const el = document.createElement('video');
+      el.crossOrigin = 'anonymous';
+      el.muted = true;
+      el.loop = true;
+      el.playsInline = true;
+      el.preload = 'auto';
+      el.src = memory.videoUrl;
+      const tex = new THREE.VideoTexture(el);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const onMeta = () => { if (el.videoWidth && el.videoHeight) setAspect(el.videoWidth / el.videoHeight); };
+      el.addEventListener('loadedmetadata', onMeta);
+      video.current = el;
+      el.play().catch(() => { /* autoplay can be refused; the frame shows the first frame */ });
+      setTexture(tex);
+      return () => {
+        el.removeEventListener('loadedmetadata', onMeta);
+        el.pause();
+        el.removeAttribute('src');
+        el.load();
+        tex.dispose();
+        video.current = null;
+        setTexture(null);
+      };
+    }
+    if (!memory.imageUrl) return;
     let disposed = false;
     let loaded: THREE.Texture | null = null;
     const loader = new THREE.TextureLoader();
@@ -51,7 +80,14 @@ export function PhotoFrame({ placed, active, highlighted, onOpen }: Props) {
       () => { /* keep the empty frame; the viewer explains the missing image */ },
     );
     return () => { disposed = true; loaded?.dispose(); setTexture(null); };
-  }, [wanted, memory.imageUrl]);
+  }, [wanted, memory.kind, memory.imageUrl, memory.videoUrl]);
+
+  // Pause videos in rooms nobody is looking at.
+  useEffect(() => {
+    const el = video.current;
+    if (!el) return;
+    if (active) el.play().catch(() => {}); else el.pause();
+  }, [active, texture]);
 
   // Fit portrait and landscape images inside the slot without cropping.
   const [w, h] = useMemo(() => {
@@ -110,27 +146,26 @@ export function PhotoFrame({ placed, active, highlighted, onOpen }: Props) {
             <meshStandardMaterial color={memory.kind === 'video' ? '#17130F' : '#cbbfae'} roughness={0.9} />
           )}
         </mesh>
-        {memory.kind === 'video' && (
+        {memory.kind === 'video' && !texture && (
           <Label lines={[{ text: '▶', size: 220, color: '#C6A36B', font: 'sans' }, { text: 'VIDEO MEMORY', size: 44, font: 'sans', spacing: 0.3, color: '#D8C9B5' }]} width={w * 0.6} position={[0, 0, 0.115]} />
         )}
       </group>
 
-      {/* brass plaque */}
-      {(memory.title || date) && (
-        <group position={[0, -h / 2 - 0.42, 0.03]}>
-          <mesh>
-            <boxGeometry args={[1.08, 0.3, 0.02]} />
-            <meshStandardMaterial color="#D9BC84" metalness={0.35} roughness={0.5} />
-          </mesh>
-          <Label
-            lines={[
-              { text: memory.title, size: 76, color: '#2a1d13', weight: 600 },
-              { text: date.toUpperCase(), size: 34, color: '#4A3525', font: 'sans', spacing: 0.18, gap: 6 },
-            ]}
-            width={1}
-            position={[0, 0, 0.012]}
-          />
-        </group>
+      {/* museum label card: title, date and the start of the caption */}
+      {(memory.title || date || memory.caption) && (
+        <Label
+          lines={[
+            { text: memory.title || 'Untitled', size: 128, color: '#2A1A10', weight: 600 },
+            { text: date.toUpperCase(), size: 50, color: '#8A6A3C', font: 'sans', spacing: 0.2, gap: 8 },
+            { text: memory.caption, size: 70, color: '#4A3525', italic: true, wrap: 2, gap: 16 },
+          ]}
+          width={Math.min(1.7, Math.max(1.35, w * 0.85))}
+          res={1536}
+          background={highlighted || hover ? '#FBF5EA' : '#F1E8D8'}
+          border={highlighted || hover ? '#E2C27E' : '#B8935A'}
+          anchor="top"
+          position={[0, -h / 2 - 0.26, 0.03]}
+        />
       )}
     </group>
   );

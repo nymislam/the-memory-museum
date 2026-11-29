@@ -29,6 +29,7 @@ export default function MuseumPage() {
   const router = useRouter();
   const [result, setResult] = useState<LoadResult | null>(null);
   const [visitor, setVisitor] = useState<Visitor | null>(null);
+  const [companion, setCompanion] = useState<Visitor | null>(null);
   const [entered, setEntered] = useState(false);
   const [who, setWho] = useState(0);
 
@@ -57,15 +58,17 @@ export default function MuseumPage() {
   const { museum, demo } = result;
 
   if (entered && visitor) {
-    return <MuseumExperience museum={museum} visitor={visitor} demo={demo} onExit={() => (demo ? setEntered(false) : router.push('/dashboard'))} />;
+    return <MuseumExperience museum={museum} visitor={visitor} companion={companion} demo={demo} onExit={() => (demo ? setEntered(false) : router.push('/dashboard'))} />;
   }
 
   const enter = () => {
     if (demo) {
       const name = who === 0 ? museum.partnerOne : museum.partnerTwo;
       setVisitor({ id: `demo-${Math.random().toString(36).slice(2, 10)}`, name, avatar: DEMO_AVATARS[who] });
+      setCompanion({ id: 'companion', name: who === 0 ? museum.partnerTwo : museum.partnerOne, avatar: DEMO_AVATARS[1 - who] });
     } else {
       setVisitor(result.visitor);
+      setCompanion(result.companion);
     }
     setEntered(true);
   };
@@ -98,7 +101,7 @@ export default function MuseumPage() {
       <button onClick={enter} className="btn-gold mt-10 animate-fadeUp [animation-delay:.55s]">Enter the museum</button>
       {demo ? (
         <p className="mt-6 max-w-md text-xs leading-relaxed text-beige/70">
-          Demonstration museum with placeholder artwork. To try two visitors, open this page in a second tab of the same browser and enter as the other person.
+          Demonstration museum with placeholder artwork. Visiting alone, your partner’s avatar walks with you. To try two real visitors, open this page in a second tab of the same browser and enter as the other person.
         </p>
       ) : (
         <p className="mt-6 text-xs text-beige/70">{result.visitor ? `You are entering as ${result.visitor.name}.` : ''} Only you and your partner can see these rooms.</p>
