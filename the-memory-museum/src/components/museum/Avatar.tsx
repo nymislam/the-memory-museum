@@ -826,6 +826,9 @@ const near = (a: string, b: string, tol = 0.16) => {
   return Math.abs(x.r - y.r) + Math.abs(x.g - y.g) + Math.abs(x.b - y.b) < tol * 3;
 };
 export const isSignatureLook = (c: AvatarConfig, kind: ModelKind) => near(c.outfitColor, SIGNATURE[kind].outfit) && near(c.bottomColor, SIGNATURE[kind].bottom);
+/** Rigged models ship once their files are in public/models (or inlined by the demo). */
+const RIGGED = process.env.NEXT_PUBLIC_RIGGED === '1' ||
+  (typeof window !== 'undefined' && !!(window as unknown as { __MUSEUM_MODELS?: Record<string, string> }).__MUSEUM_MODELS?.boy_rig);
 const riggedUrl = (kind: ModelKind) =>
   (typeof window !== 'undefined' && (window as unknown as { __MUSEUM_MODELS?: Record<string, string> }).__MUSEUM_MODELS?.[`${kind}_rig`]) ||
   `${MODEL_BASE}${kind}_rig${MODEL_EXT}`;
@@ -956,7 +959,7 @@ export function Avatar(props: Props) {
       </Suspense>
     </ModelBoundary>
   );
-  if (!isSignatureLook(props.config, kind)) return jointed;
+  if (!RIGGED || !isSignatureLook(props.config, kind)) return jointed;
   return (
     <ModelBoundary fallback={jointed}>
       <Suspense fallback={jointed}>
@@ -969,6 +972,5 @@ export function Avatar(props: Props) {
 if (typeof window !== 'undefined') {
   useGLTF.preload(modelUrl('boy'));
   useGLTF.preload(modelUrl('girl'));
-  useGLTF.preload(riggedUrl('boy'));
-  useGLTF.preload(riggedUrl('girl'));
+  if (RIGGED) { useGLTF.preload(riggedUrl('boy')); useGLTF.preload(riggedUrl('girl')); }
 }
