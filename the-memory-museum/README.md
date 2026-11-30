@@ -115,5 +115,6 @@ Not built yet:
 - **Museum styles** — `museum_settings.theme`: `modern` (Modern White, included in every package) or `palace`
   (Royal Palace, Premium and above; enforced by a database trigger). Run `supabase/migrations/0002_theme.sql`.
 - **Characters** — the signature looks (blue sweater + grey jeans, pink sweater + cream skirt) use rigged, textured models
-  generated with Higgsfield from the reference sheet (`public/models/*_rig.glb`, optimised with meshopt + WebP).
+  generated with Higgsfield from the reference sheet, re-skinned in Blender and optimised with meshopt + WebP
+  (`public/models/*_rig.glb`, ~0.7 MB each). Set `NEXT_PUBLIC_RIGGED=boy,girl` to list the ones present (default: boy).
   Other colours use the recolourable Blender models; anything else uses the simple character.
